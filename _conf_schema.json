@@ -42,6 +42,12 @@
     "type": "int",
     "default": 3
   },
+  "recent_schedule_retention_days": {
+    "description": "近三日日程工具保留天数",
+    "type": "int",
+    "default": 5,
+    "hint": "只控制「前几天日程」查询工具能翻到的历史天数，范围 1-7（默认 5：今天、前三天再加 1 天跨天缓冲），超过 7 按 7 处理；不影响上面的全局日程保留期。"
+  },
   "style_research_system_prompt": {
     "description": "Grok 风格研究系统提示词",
     "type": "text",

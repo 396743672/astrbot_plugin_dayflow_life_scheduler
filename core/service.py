@@ -30,6 +30,10 @@ from .generator import (
     validate_payload,
     validate_sub_events,
 )
+from .recent_schedule_store import (
+    DEFAULT_RECENT_SCHEDULE_DAYS,
+    RecentScheduleStore,
+)
 from .schedule_renderer import ScheduleRenderer
 from .store import DayflowStore
 from .utils import GenerationContext, parse_hhmm_to_minutes
@@ -382,6 +386,10 @@ class DayflowService:
         self.data_dir = base_data_dir / "plugin_data" / self.PLUGIN_NAME
         retention_days = self._schedule_retention_days()
         self.store = DayflowStore(data_dir=self.data_dir, retention_days=retention_days)
+        self.recent_store = RecentScheduleStore(
+            data_dir=self.data_dir,
+            retention_days=self._recent_schedule_retention_days(),
+        )
         # 优秀穿搭库：webui 工作流写入，运行时风格研究概率性注入读取
         self.curated_store = CuratedStore(data_dir=self.data_dir)
         # 设计师/审核师：webui 工作流的 LLM 调用
@@ -521,6 +529,11 @@ class DayflowService:
             return max(0, value)
         except Exception:
             return 3
+
+    def _recent_schedule_retention_days(self) -> int:
+        return RecentScheduleStore.normalize_days(
+            self.config.get("recent_schedule_retention_days", DEFAULT_RECENT_SCHEDULE_DAYS)
+        )
 
     def _style_research_cache_days(self) -> int:
         return self.STYLE_RESEARCH_CACHE_DAYS
@@ -1734,6 +1747,8 @@ class DayflowService:
         self.data_dir.mkdir(parents=True, exist_ok=True)
         self.store.initialize()
         self.store.set_retention_days(self._schedule_retention_days())
+        self.recent_store.initialize()
+        self.recent_store.set_retention_days(self._recent_schedule_retention_days())
         self._load_style_research_cache()
         self._cleanup_stale_caches()
         logger.info(f"[dayflow] 插件已初始化, 人格={[p.get('name') for p in self.cfg.personas()]}")
@@ -1743,6 +1758,7 @@ class DayflowService:
         await self.stop_scheduler()
         self.store.prune_expired(force=True)
         await self.store.async_save_state()
+        self.recent_store.save()
         self._save_style_research_cache()
         logger.info("[dayflow] 已终止")
 
@@ -2119,6 +2135,7 @@ class DayflowService:
         meta["persona_name"] = store_key
         data["meta"] = meta
         await self.store.save_schedule(store_key, data)
+        self.recent_store.save_schedule(store_key, data)
         logger.info(
             f"[dayflow] 日程已保存: persona={store_key}, date={saved_date}, history={self.store.get_history_count(store_key)}"
         )
@@ -2462,6 +2479,7 @@ class DayflowService:
         history.append(data)
         self.store.history_store[store_key] = history
         self.store._save_state()
+        self.recent_store.save_schedule(store_key, data)
         logger.info(f"[dayflow-webui] 手动编辑日程已保存: persona={store_key}, date={effective_date}")
         return True, "日程已保存"
 

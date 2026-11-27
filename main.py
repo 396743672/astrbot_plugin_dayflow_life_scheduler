@@ -15,6 +15,7 @@ from .core.generator import (
 from .core.constants import STYLE_SUB_VARIANTS
 from .core.page_api import PluginPageApi
 from .core.service import DayflowService
+from .core.utils import get_first_outfit
 
 DAYFLOW_INJECTION_HEADER = "<DayFlow-Schedule>"
 DAYFLOW_INJECTION_FOOTER = "</DayFlow-Schedule>"
@@ -113,6 +114,16 @@ class DayflowPlugin(Star):
     async def get_life_context(self, session_id: str | None = None, persona_name: str | None = None, target_date: str | None = None) -> dict:
         return await self.service.get_life_context(session_id=session_id, persona_name=persona_name, target_date=target_date)
 
+    def _effective_schedule_date(self, persona_cfg: dict | None) -> str:
+        now_dt = datetime.datetime.now()
+        if persona_cfg:
+            switch_h, switch_m = self.service._parse_hhmm(str(persona_cfg.get("schedule_switch_time") or "00:00"))
+        else:
+            switch_h, switch_m = 0, 0
+        if now_dt.hour * 60 + now_dt.minute < switch_h * 60 + switch_m:
+            now_dt = now_dt - datetime.timedelta(days=1)
+        return now_dt.strftime("%Y-%m-%d")
+
     @filter.on_llm_request()
     async def on_llm_request(self, event: AstrMessageEvent, req: ProviderRequest):
         try:
@@ -143,14 +154,7 @@ class DayflowPlugin(Star):
                 req.system_prompt += f"\n\n{presence_injection}"
                 injection_flags.append(f"存在感(L{presence_level})")
 
-            now_dt = datetime.datetime.now()
-            if persona_cfg:
-                switch_h, switch_m = self.service._parse_hhmm(str(persona_cfg.get("schedule_switch_time") or "00:00"))
-            else:
-                switch_h, switch_m = 0, 0
-            if now_dt.hour * 60 + now_dt.minute < switch_h * 60 + switch_m:
-                now_dt = now_dt - datetime.timedelta(days=1)
-            today = now_dt.strftime("%Y-%m-%d")
+            today = self._effective_schedule_date(persona_cfg)
             data = await self.service.get_life_context(session_id=session_id, target_date=today)
 
             injection = _build_injection_text(data)
@@ -171,6 +175,57 @@ class DayflowPlugin(Star):
                 logger.info(f"[dayflow] 注入: {', '.join(injection_flags)}, session={session_id}")
         except Exception as e:
             logger.warning(f"[dayflow] on_llm_request 注入失败: {e}")
+
+    @filter.llm_tool(name="get_recent_dayflow_schedules")
+    async def get_recent_dayflow_schedules(self, event: AstrMessageEvent):
+        """当用户问及昨天或前几天日程或穿搭时调用。"""
+        try:
+            resolved_ctx = await self.service._resolve_persona_context_internal(event=event)
+            persona_cfg = self.service.get_persona_config(
+                resolved_ctx.get("persona_name"), resolved_ctx.get("persona_id")
+            )
+            effective_today = self._effective_schedule_date(persona_cfg)
+            anchor = datetime.datetime.strptime(effective_today, "%Y-%m-%d").date()
+            dates = [
+                (anchor - datetime.timedelta(days=offset)).strftime("%Y-%m-%d")
+                for offset in (1, 2, 3)
+            ]
+            candidate_keys = self.service._candidate_store_keys(resolved_ctx=resolved_ctx)
+            if not candidate_keys:
+                return "当前会话未识别到 Dayflow 人格，无法查询前几天的日程。"
+
+            blocks = []
+            for date_str in dates:
+                found = None
+                for key in candidate_keys:
+                    found = self.service.recent_store.get_schedule(key, date_str)
+                    if found:
+                        break
+                if not found:
+                    for key in candidate_keys:
+                        legacy = self.service.store.get_schedule_for_date(key, date_str)
+                        if legacy and not (legacy.get("meta") or {}).get("error"):
+                            found = {
+                                "date": date_str,
+                                "outfit": get_first_outfit(legacy),
+                                "schedule": str(legacy.get("schedule") or "").strip(),
+                            }
+                            break
+                if not found:
+                    blocks.append(f"【{date_str}】\n无日程记录")
+                    continue
+                outfit = str(found.get("outfit") or "").strip()
+                schedule = str(found.get("schedule") or "").strip()
+                parts = [f"【{date_str}】"]
+                if outfit:
+                    parts.append(f"穿搭：{outfit}")
+                parts.append(f"日程：{schedule or '无'}")
+                blocks.append("\n".join(parts))
+
+            return "\n\n".join(blocks)
+        except Exception as e:
+            logger.warning(f"[dayflow] 近三日日程工具失败: {e}")
+            return "查询前三天日程失败，请稍后再试。"
 
     @filter.on_llm_response()
     async def on_llm_response(self, event: AstrMessageEvent, resp):

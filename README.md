@@ -64,7 +64,7 @@
 
 ### 💾 本地持久化
 
-已生成的日程保存到本地目录，重启后仍可读取。默认保留最近 3 天，可通过 `schedule_retention_days` 修改，填 `-1` 表示不限天数。
+已生成的日程保存到本地目录，重启后仍可读取。默认保留最近 3 天，可通过 `schedule_retention_days` 修改，填 `-1` 表示不限天数。「前几天日程」查询工具另有独立保留天数，默认 5 天、上限 7 天，不影响这里的设置。
 
 ---
 
@@ -132,6 +132,7 @@ DayFlow 也可独立运行：未检测到 DayMind 时自动回退到仅基于当
 
 - `default_prompt_template`：默认生成模板
 - `schedule_retention_days`：日程本地保留天数，默认 `3`，填 `-1` 表示不限天数
+- `recent_schedule_retention_days`：前几天日程查询工具的独立保留天数，默认 `5`，最大 `7`
 - `llm_timeout_seconds`：LLM 调用超时时间（秒），默认 `900`，设为 `0` 则使用框架默认超时
 - `final_fallback_provider`：最终兜底提供商，当所有竞速提供商都失败后进行最后一次尝试，留空则不启用
 - `custom_schedule_intent_append`：定制日程意图解析追加模板，高级用户可自定义
