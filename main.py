@@ -178,7 +178,7 @@ class DayflowPlugin(Star):
 
     @filter.llm_tool(name="get_recent_dayflow_schedules")
     async def get_recent_dayflow_schedules(self, event: AstrMessageEvent):
-        """当用户问及昨天或前几天日程或穿搭时调用。"""
+        """仅在用户问及昨天或前几天（含昨晚、前天下午等口语说法）的日程、穿搭或当时做了什么时调用；先调用工具核对，回答以工具返回内容为准。"""
         try:
             resolved_ctx = await self.service._resolve_persona_context_internal(event=event)
             persona_cfg = self.service.get_persona_config(
