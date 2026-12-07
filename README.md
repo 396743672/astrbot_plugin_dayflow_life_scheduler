@@ -1,3 +1,5 @@
+> 本仓库为 [396743672 的个人维护 fork](https://github.com/396743672/astrbot_plugin_dayflow_life_scheduler)，保留原作者与上游历史。当前生活状态、自拍参考图及维护策略见 [个人维护说明](MAINTENANCE.md)；上游更新通过 Actions 生成待审 PR。
+
 [![DayFlow Counter](https://count.getloli.com/get/@Inoryu7z.dayflow?theme=miku)](https://github.com/Inoryu7z/astrbot_plugin_dayflow_life_scheduler)
 
 # 🌸 DayFlow · 心迹日程

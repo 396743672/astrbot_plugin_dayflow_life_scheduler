@@ -1,0 +1,32 @@
+name: Sync upstream for review
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+  pull-requests: write
+concurrency:
+  group: maintained-upstream-sync
+  cancel-in-progress: false
+jobs:
+  synchronize:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.repository.default_branch }}
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python311
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        id: python312
+        with:
+          python-version: '3.12'
+      - name: Merge upstream, verify, and open a review PR
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MAINTENANCE_PYTHONS: |
+            ${{ steps.python311.outputs.python-path }}
+            ${{ steps.python312.outputs.python-path }}
+        run: python -B .maintenance/sync_upstream.py
