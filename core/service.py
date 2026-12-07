@@ -804,7 +804,10 @@ class DayflowService:
     def _style_cache_key(self, persona_name: str | None, style_name: str) -> str:
         """风格研究/审查缓存的复合键：persona + style，保证不同人格间缓存隔离。"""
         persona_part = self.normalize_persona_key(persona_name) if persona_name else "__global__"
-        return f"{persona_part}::{self._normalize_style_key(style_name)}"
+        cache_key = f"{persona_part}::{self._normalize_style_key(style_name)}"
+        if self._uses_student_daily_outfit(persona_name, style_name):
+            cache_key += "::student_daily_v1"
+        return cache_key
 
     @staticmethod
     def _strip_style_suffix(style_name: str) -> str:
@@ -1191,6 +1194,15 @@ class DayflowService:
             query += f" | 同时查询{str(location).strip()}今日真实天气"
         return query
 
+    def _uses_student_daily_outfit(self, persona_name: str | None, style_name: str) -> bool:
+        """Keep feibao's everyday outfits separate from themed accessory rules."""
+        persona = self.cfg.find_persona(persona_name) or {}
+        return persona.get("name") == "feibao" and str(style_name or "").strip() in {
+            "校园休闲风", "卫衣牛仔风", "针织开衫日常风", "简洁T恤日常风",
+            "衬衫休闲风", "运动休闲风", "图书馆自习简约风", "宿舍舒适居家风",
+            "日常出行通勤风", "清新裙装日常风",
+        }
+
     async def _research_style_reference(self, style_name: str, extra_requirement: str | None = None, pool_options: dict | None = None, location: str | None = None, persona_name: str | None = None, specified_sub_variant_names: dict[str, str | None] | None = None, sub_variant_all_day: bool = False, style_research_prompt: str | None = None, nail_colors: list[str] | None = None, stockings: dict | None = None, archive_bucket: list[dict[str, Any]] | None = None, _retried: bool = False) -> tuple[str, dict[str, Any], list[dict[str, str]], dict[str, Any] | None, str | None]:
         style_name = str(style_name or "").strip()
         if not style_name:
@@ -1261,22 +1273,30 @@ class DayflowService:
                 "本次必须一次性输出完整的 JSON 对象，禁止任何中间陈述、过程说明或残缺内容。"
             )
 
-        if nail_colors:
-            nail_list = [str(c).strip() for c in nail_colors if str(c or "").strip()]
-            if len(nail_list) == 3:
-                system_prompt += (
-                    f"\n\n指甲（代码随机预选的既定结果，禁止自行更改、替换或省略）："
-                    f"三套造型的指甲长度统一为{NAIL_LENGTH}（介于短甲与超长甲之间），禁止改写为短甲或超长甲。"
-                    f"指甲油颜色：晨间 {nail_list[0]}、午后 {nail_list[1]}、夜间 {nail_list[2]}（「不涂」=不涂甲油，保持素甲）。"
-                    f"每套必须把指甲写进该套 hair_makeup 字段末尾，格式为「；指甲：{NAIL_LENGTH}，<甲油颜色>」，"
-                    f"「不涂」时写作「；指甲：{NAIL_LENGTH}，不涂甲油」。"
-                )
-                logger.info(f"[dayflow-风格研究] 指甲既定规格注入: style={style_name}, nail={nail_list}, length={NAIL_LENGTH}")
+        if self._uses_student_daily_outfit(persona_name, style_name):
+            system_prompt += (
+                "\n\n普通校园配饰参考：指甲默认自然短甲或素甲，不固定甲油颜色。"
+                "袜装按气温与活动选择普通棉袜、运动袜，或适合当季普通裙装的基础裤袜；"
+                "可选择牛仔裤、休闲裤或普通裙装，不要求装饰性袜装。"
+                "保持当日主穿搭连续，备用方案仅用于实际活动或温差需要。"
+            )
+        else:
+            if nail_colors:
+                nail_list = [str(c).strip() for c in nail_colors if str(c or "").strip()]
+                if len(nail_list) == 3:
+                    system_prompt += (
+                        f"\n\n指甲（代码随机预选的既定结果，禁止自行更改、替换或省略）："
+                        f"三套造型的指甲长度统一为{NAIL_LENGTH}（介于短甲与超长甲之间），禁止改写为短甲或超长甲。"
+                        f"指甲油颜色：晨间 {nail_list[0]}、午后 {nail_list[1]}、夜间 {nail_list[2]}（「不涂」=不涂甲油，保持素甲）。"
+                        f"每套必须把指甲写进该套 hair_makeup 字段末尾，格式为「；指甲：{NAIL_LENGTH}，<甲油颜色>」，"
+                        f"「不涂」时写作「；指甲：{NAIL_LENGTH}，不涂甲油」。"
+                    )
+                    logger.info(f"[dayflow-风格研究] 指甲既定规格注入: style={style_name}, nail={nail_list}, length={NAIL_LENGTH}")
 
-        stockings_injection = self._build_stockings_injection(stockings)
-        if stockings_injection:
-            system_prompt += f"\n\n{stockings_injection}"
-            logger.info(f"[dayflow-风格研究] 丝袜既定款注入: style={style_name}, stockings={stockings}")
+            stockings_injection = self._build_stockings_injection(stockings)
+            if stockings_injection:
+                system_prompt += f"\n\n{stockings_injection}"
+                logger.info(f"[dayflow-风格研究] 丝袜既定款注入: style={style_name}, stockings={stockings}")
 
         if has_anti_repetition:
             system_prompt += anti_repetition_append

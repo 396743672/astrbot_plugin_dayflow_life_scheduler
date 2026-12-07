@@ -16,6 +16,7 @@ from .core.constants import STYLE_SUB_VARIANTS
 from .core.page_api import PluginPageApi
 from .core.service import DayflowService
 from .core.utils import get_first_outfit
+from .core.current_state import build_current_life_state, render_current_life_state
 
 DAYFLOW_INJECTION_HEADER = "<DayFlow-Schedule>"
 DAYFLOW_INJECTION_FOOTER = "</DayFlow-Schedule>"
@@ -48,9 +49,9 @@ def _build_injection_text(data: dict) -> str | None:
     date_label = f"（{date_str}）" if date_str else ""
     parts = []
     if outfit:
-        parts.append(f"今日穿搭{date_label}：{outfit}")
+        parts.append(f"当日初始穿搭参考{date_label}（实际以当前状态为准）：{outfit}")
     if schedule:
-        parts.append(f"今日日程{date_label}：\n{schedule}")
+        parts.append(f"全天计划背景{date_label}（不代表此刻，当前活动和已生效穿搭以当前状态块为准）：\n{schedule}")
     body = "\n".join(parts)
     return f"{DAYFLOW_INJECTION_HEADER}\n{body}\n{DAYFLOW_INJECTION_FOOTER}"
 
@@ -114,8 +115,19 @@ class DayflowPlugin(Star):
     async def get_life_context(self, session_id: str | None = None, persona_name: str | None = None, target_date: str | None = None) -> dict:
         return await self.service.get_life_context(session_id=session_id, persona_name=persona_name, target_date=target_date)
 
-    def _effective_schedule_date(self, persona_cfg: dict | None) -> str:
-        now_dt = datetime.datetime.now()
+    async def get_current_life_context(self, session_id: str | None = None, persona_name: str | None = None) -> dict | None:
+        now_dt = datetime.datetime.now().astimezone()
+        resolved = await self.service._resolve_persona_context_internal(session_id=session_id, persona_name=persona_name)
+        persona_cfg = self.service.get_persona_config(resolved.get("persona_name"), resolved.get("persona_id"))
+        target_date = self._effective_schedule_date(persona_cfg, now_dt)
+        data = await self.service.get_life_context(session_id=session_id, persona_name=persona_name, target_date=target_date)
+        state = build_current_life_state(data, now_dt)
+        if state is not None:
+            state["selfie_context"] = render_current_life_state(state)
+        return state
+
+    def _effective_schedule_date(self, persona_cfg: dict | None, now_dt: datetime.datetime | None = None) -> str:
+        now_dt = now_dt or datetime.datetime.now().astimezone()
         if persona_cfg:
             switch_h, switch_m = self.service._parse_hhmm(str(persona_cfg.get("schedule_switch_time") or "00:00"))
         else:
@@ -135,6 +147,8 @@ class DayflowPlugin(Star):
                 req.system_prompt = ""
 
             req.system_prompt, removed = _remove_dayflow_injection(req.system_prompt)
+            req.system_prompt, _ = _remove_sub_activity_injection(req.system_prompt)
+            now_dt = datetime.datetime.now().astimezone()
             if removed:
                 logger.debug(f"[dayflow] 已清理上次注入: session={session_id}")
 
@@ -154,7 +168,7 @@ class DayflowPlugin(Star):
                 req.system_prompt += f"\n\n{presence_injection}"
                 injection_flags.append(f"存在感(L{presence_level})")
 
-            today = self._effective_schedule_date(persona_cfg)
+            today = self._effective_schedule_date(persona_cfg, now_dt)
             data = await self.service.get_life_context(session_id=session_id, target_date=today)
 
             injection = _build_injection_text(data)
@@ -162,14 +176,11 @@ class DayflowPlugin(Star):
                 req.system_prompt += f"\n\n{injection}"
                 injection_flags.append("日程")
 
-            persona_name_for_sub = resolved_ctx.get("persona_name") if resolved_ctx else None
-            if persona_name_for_sub:
-                sub_activity = self.service.build_current_sub_activity_injection(persona_name_for_sub, target_date=today)
-                if sub_activity:
-                    req.system_prompt, _ = _remove_sub_activity_injection(req.system_prompt)
-                    sub_injection = _build_sub_activity_injection_text(sub_activity)
-                    req.system_prompt += f"\n\n{sub_injection}"
-                    injection_flags.append("细分")
+            current_state = build_current_life_state(data, now_dt)
+            if current_state is not None:
+                current_text = render_current_life_state(current_state)
+                req.system_prompt += "\n\n" + _build_sub_activity_injection_text(current_text)
+                injection_flags.append("当前状态")
 
             if injection_flags:
                 logger.info(f"[dayflow] 注入: {', '.join(injection_flags)}, session={session_id}")
